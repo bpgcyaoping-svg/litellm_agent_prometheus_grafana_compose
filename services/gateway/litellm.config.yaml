@@ -1,0 +1,23 @@
+# LiteLLM 网关配置（四容器、无 Postgres 的课程配置）
+# 应用只发逻辑模型名 deepseek-flash，落到这里配置的上游。
+
+model_list:
+  - model_name: deepseek-flash
+    litellm_params:
+      model: deepseek/deepseek-v4-flash
+      api_base: os.environ/DEEPSEEK_API_BASE
+      api_key: os.environ/DEEPSEEK_API_KEY
+      timeout: 120
+      max_retries: 1
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false
+  request_timeout: 120
+  # 开 /metrics：Prometheus 抓请求数、延迟、上游错误
+  callbacks: ["prometheus"]
+  telemetry: false
+
+general_settings:
+  # 网关管理密钥：Agent 和 Prometheus 都用这把 key 鉴权
+  master_key: os.environ/LITELLM_MASTER_KEY

@@ -1,0 +1,16 @@
+{
+  "name": "pi-agent-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PI Agent 简化 HTTP 服务：四容器部署作业",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "start": "node --import tsx src/server.ts"
+  },
+  "dependencies": {
+    "tsx": "^4.19.0"
+  }
+}

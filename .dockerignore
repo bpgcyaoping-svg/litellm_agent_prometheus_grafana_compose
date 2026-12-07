@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.example
+node_modules
+npm-debug.log
+dist
+*.log
+data
+runs
+grafana-data
+prometheus-data
+__pycache__
+*.pyc
+.DS_Store
+monitoring

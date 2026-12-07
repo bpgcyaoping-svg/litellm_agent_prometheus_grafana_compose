@@ -1,0 +1,35 @@
+# 四容器部署的 Prometheus 配置
+# 三个抓取任务：prometheus 自身、gateway、agent
+# 容器之间通过 compose 服务名访问
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: pi-agent-homework
+
+scrape_configs:
+  # Prometheus 自身
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          layer: self
+          service: prometheus
+
+  # LiteLLM 网关：需要 bearer token 鉴权
+  - job_name: gateway
+    bearer_token_file: /etc/prometheus/gateway-token
+    static_configs:
+      - targets: ["gateway:4000"]
+        labels:
+          layer: gateway
+          service: gateway
+
+  # PI Agent：公开 /metrics 端点
+  - job_name: agent
+    static_configs:
+      - targets: ["agent:8080"]
+        labels:
+          layer: agent
+          service: agent

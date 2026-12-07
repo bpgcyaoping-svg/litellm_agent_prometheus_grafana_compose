@@ -1,0 +1,22 @@
+# 真实密钥绝不入库
+.env
+.env.local
+.env.*.local
+
+# Prometheus gateway-token（运行时从 .env 生成）
+monitoring/gateway-token
+
+# Docker
+node_modules/
+npm-debug.log
+dist/
+*.log
+
+# 数据卷（运行时产物）
+data/
+runs/
+grafana-data/
+prometheus-data/
+__pycache__/
+*.pyc
+.DS_Store

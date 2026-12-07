@@ -1,0 +1,139 @@
+# PI Agent 四容器编排
+# gateway → agent → prometheus → grafana
+# 所有端口只绑定 127.0.0.1，容器内端口固定，宿主机端口通过 .env 覆盖
+
+name: pi-agent-homework
+
+services:
+  # ==================== LiteLLM 网关 ====================
+  # 官方镜像，配置以只读方式挂载。厂商 API Key 只注入这一个容器。
+  gateway:
+    image: ghcr.io/berriai/litellm:main-stable
+    container_name: hw-gateway
+    restart: unless-stopped
+    command:
+      - --config
+      - /app/config.yaml
+      - --port
+      - "4000"
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?请在 .env 设置 LITELLM_MASTER_KEY}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?请在 .env 设置 DEEPSEEK_API_KEY}
+      DEEPSEEK_API_BASE: ${DEEPSEEK_API_BASE:-https://api.deepseek.com}
+      LITELLM_LOG: INFO
+    volumes:
+      - ./services/gateway/litellm.config.yaml:/app/config.yaml:ro
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-4000}:4000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness').status==200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # ==================== PI Agent HTTP 服务 ====================
+  # 监听 0.0.0.0:8080，通过 gateway:4000 调用 LiteLLM
+  agent:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+    container_name: hw-agent
+    restart: unless-stopped
+    environment:
+      AGENT_PORT: "8080"
+      AGENT_RUNS_DIR: /runs
+      GATEWAY_BASE_URL: http://gateway:4000
+      GATEWAY_MODEL_ID: ${GATEWAY_MODEL_ID:-deepseek-flash}
+      # 四容器、无 Postgres：GATEWAY_API_KEY 与 LITELLM_MASTER_KEY 取同一个值
+      GATEWAY_API_KEY: ${LITELLM_MASTER_KEY:?}
+      PLATFORM_API_KEYS: ${PLATFORM_API_KEYS:-demo-key:demo:service}
+    volumes:
+      - ./data/runs:/runs
+    ports:
+      - "127.0.0.1:${AGENT_PORT:-8080}:8080"
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  # ==================== Prometheus ====================
+  # 抓取 gateway + agent 自身。gateway 抓取需要 Bearer token。
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: hw-prometheus
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        # 把网关 token 写入文件（600 权限）供 bearer_token_file 读取
+        echo "$$GATEWAY_TOKEN" > /etc/prometheus/gateway-token
+        chmod 600 /etc/prometheus/gateway-token
+        exec /bin/prometheus \
+          --config.file=/etc/prometheus/prometheus.yml \
+          --storage.tsdb.path=/prometheus \
+          --storage.tsdb.retention.time=15d \
+          --web.enable-lifecycle
+    environment:
+      # 传给 entrypoint 的 shell，不是 prometheus 本身
+      GATEWAY_TOKEN: ${LITELLM_MASTER_KEY:?}
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      gateway:
+        condition: service_healthy
+      agent:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "-O", "-", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # ==================== Grafana ====================
+  # Provisioning 自动加载数据源和 Dashboard。管理员密码通过环境变量注入。
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: hw-grafana
+    restart: unless-stopped
+    environment:
+      GF_SERVER_HTTP_ADDR: 0.0.0.0
+      GF_SERVER_HTTP_PORT: "8765"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin123}
+      # 课程简化配置：允许匿名访问方便验收
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_DEFAULT_THEME: dark
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-8765}:8765"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "-O", "-", "http://127.0.0.1:8765/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+# ==================== 命名卷 ====================
+volumes:
+  prometheus-data:
+  grafana-data:
